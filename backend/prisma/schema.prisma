@@ -1,0 +1,772 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// FaciliPro — Prisma Schema
+// Generated from backend/src/db/setup.js
+// Strategy: additive only — never drop tables or columns
+// ─────────────────────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  admin
+  hr
+  accounts
+  manager
+  technician
+  client
+}
+
+enum EmployeeStatus {
+  Active
+  Inactive
+  On_Leave @map("On Leave")
+}
+
+enum EmployeeType {
+  designated
+  non_designated @map("non-designated")
+}
+
+enum ClientStatus {
+  Active
+  Inactive
+  Pending
+  Expiring
+  Expired
+}
+
+enum MygateEventType {
+  CHECK_IN
+  CHECK_OUT
+  VISITOR_ENTRY
+  VISITOR_EXIT
+}
+
+enum AttendanceStatus {
+  Present
+  Absent
+  On_Leave @map("On Leave")
+  Late
+}
+
+enum AttendanceSource {
+  mygate
+  manual
+}
+
+enum SessionSource {
+  mygate
+  manual
+}
+
+enum VerificationMethod {
+  face
+  fingerprint
+  card
+  qr
+  manual
+  unknown
+}
+
+enum ServiceRequestPriority {
+  High
+  Medium
+  Low
+}
+
+enum ServiceRequestStatus {
+  Pending
+  Assigned
+  In_Progress @map("In Progress")
+  Completed
+  Cancelled
+}
+
+enum ContractStatus {
+  active
+  expired
+}
+
+enum TaskStatus {
+  Pending
+  Assigned
+  In_Progress @map("In Progress")
+  Completed
+}
+
+enum TaskOutcome {
+  Success
+  Failure
+}
+
+enum TaskSource {
+  contract
+  service_request
+  manual
+}
+
+enum InvoiceStatus {
+  Paid
+  Pending
+  Overdue
+  Cancelled
+}
+
+enum SalaryStatus {
+  Paid
+  Pending
+}
+
+enum OfferLetterStatus {
+  Drafted
+  Sent
+  Accepted
+  Rejected
+  Expired
+}
+
+enum ContactEnquiryStatus {
+  New
+  Read
+  Replied
+  Closed
+}
+
+enum ContractRequestStatus {
+  Pending
+  Approved
+  Rejected
+}
+
+enum VisitorType {
+  visitor
+  vendor
+  technician
+  delivery
+  contractor
+}
+
+enum VisitorStatus {
+  inside
+  exited
+  overstay
+}
+
+enum VisitSource {
+  attendance
+  visitor_log
+}
+
+// ─── Models ──────────────────────────────────────────────────────────────────
+
+model User {
+  id            Int       @id @default(autoincrement())
+  name          String    @db.VarChar(150)
+  email         String    @unique @db.VarChar(255)
+  password_hash String    @db.VarChar(255)
+  role          UserRole
+  is_active     Boolean   @default(true)
+  created_at    DateTime  @default(now()) @db.Timestamptz()
+  updated_at    DateTime  @default(now()) @updatedAt @db.Timestamptz()
+
+  // Relations
+  employees_user          Employee[]           @relation("EmployeeUser")
+  employees_manager       Employee[]           @relation("EmployeeManager")
+  clients_user            Client[]             @relation("ClientUser")
+  clients_manager         Client[]             @relation("ClientManager")
+  manager_assignments     ManagerClientAssignment[]
+  salary_approvals        Salary[]
+  offer_letters           OfferLetter[]
+  linked_by_mappings      EmployeeMygateMapping[]
+  attendance_validated    Attendance[]         @relation("AttendanceValidator")
+  sessions_validated      AttendanceSession[]  @relation("SessionValidator")
+  revoked_tokens          RevokedToken[]
+  audit_logs              AuditLog[]
+  notifications           Notification[]
+  contract_reviews        ContractRequest[]
+
+  @@map("users")
+}
+
+model Employee {
+  id                   String         @id @db.VarChar(20)
+  name                 String         @db.VarChar(150)
+  email                String?        @db.VarChar(255)
+  phone                String?        @db.VarChar(50)
+  department           String         @db.VarChar(100)
+  role                 String         @db.VarChar(100)
+  joined_date          DateTime?      @db.Date
+  status               EmployeeStatus @default(Active)
+  created_at           DateTime       @default(now()) @db.Timestamptz()
+  updated_at           DateTime       @default(now()) @updatedAt @db.Timestamptz()
+  deleted_at           DateTime?      @db.Timestamptz()
+
+  // Extended columns
+  user_id              Int?
+  employee_type        EmployeeType   @default(non_designated)
+  designated_client_id String?        @db.VarChar(20)
+  manager_user_id      Int?
+  contract_start       DateTime?      @db.Date
+  contract_end         DateTime?      @db.Date
+
+  // Relations
+  user                 User?          @relation("EmployeeUser", fields: [user_id], references: [id], onDelete: SetNull)
+  manager              User?          @relation("EmployeeManager", fields: [manager_user_id], references: [id], onDelete: SetNull)
+  designated_client    Client?        @relation("DesignatedClient", fields: [designated_client_id], references: [id], onDelete: SetNull)
+  mygate_mapping       EmployeeMygateMapping?
+  attendance           Attendance[]
+  attendance_sessions  AttendanceSession[]
+  salary               Salary[]
+  contract_technicians ContractTechnician[]
+  tasks                Task[]
+  technician_visits    TechnicianSiteVisit[]
+
+  @@index([user_id])
+  @@map("employees")
+}
+
+model Client {
+  id               String       @id @db.VarChar(20)
+  name             String       @db.VarChar(200)
+  contact_person   String?      @db.VarChar(150)
+  email            String?      @db.VarChar(255)
+  phone            String?      @db.VarChar(50)
+  location         String?      @db.VarChar(300)
+  contract_type    String?      @db.VarChar(200)
+  services         String[]
+  contract_start   DateTime?    @db.Date
+  contract_end     DateTime?    @db.Date
+  status           ClientStatus @default(Active)
+  created_at       DateTime     @default(now()) @db.Timestamptz()
+  updated_at       DateTime     @default(now()) @updatedAt @db.Timestamptz()
+  deleted_at       DateTime?    @db.Timestamptz()
+
+  // Extended columns
+  user_id              Int?
+  manager_user_id      Int?
+  site_address         String?
+  building_type        String?      @default("Residential") @db.VarChar(100)
+  total_units          Int?         @default(0)
+  shift_start_time     String?      @default("09:00:00") @db.VarChar(8)
+  shift_end_time       String?      @default("18:00:00") @db.VarChar(8)
+  site_timezone        String?      @default("Asia/Dubai") @db.VarChar(60)
+  mygate_society_id    String?      @unique @db.VarChar(50)
+
+  // Relations
+  user                 User?        @relation("ClientUser", fields: [user_id], references: [id], onDelete: SetNull)
+  manager              User?        @relation("ClientManager", fields: [manager_user_id], references: [id], onDelete: SetNull)
+  designated_employees Employee[]   @relation("DesignatedClient")
+  manager_assignments  ManagerClientAssignment[]
+  service_requests     ServiceRequest[]
+  contracts            Contract[]
+  tasks                Task[]
+  invoices             Invoice[]
+  visitor_logs         VisitorLog[]
+  technician_visits    TechnicianSiteVisit[]
+  contract_requests    ContractRequest[]
+
+  @@map("clients")
+}
+
+model MygateEvent {
+  id               Int              @id @default(autoincrement())
+  event_id         String           @unique @db.VarChar(100)
+  event_type       MygateEventType
+  occurred_at      DateTime         @db.Timestamptz()
+  society_id       String           @db.VarChar(50)
+  gate_id          String           @db.VarChar(100)
+  gate_name        String?          @db.VarChar(200)
+  raw_payload      Json
+  processed        Boolean          @default(false)
+  processed_at     DateTime?        @db.Timestamptz()
+  processing_error String?
+  unmapped         Boolean          @default(false)
+  duplicate_count  Int              @default(0)
+  received_at      DateTime         @default(now()) @db.Timestamptz()
+
+  // Relations
+  attendance_entry     Attendance[]         @relation("AttendanceFirstEvent")
+  sessions_entry       AttendanceSession[]  @relation("SessionMygateEvent")
+  visitor_entries      VisitorLog[]         @relation("VisitorEntryEvent")
+  visitor_exits        VisitorLog[]         @relation("VisitorExitEvent")
+
+  @@index([event_type])
+  @@index([occurred_at])
+  @@index([society_id])
+  @@index([processed], name: "idx_mge_processed")
+  @@map("mygate_events")
+}
+
+model EmployeeMygateMapping {
+  id             Int      @id @default(autoincrement())
+  employee_id    String   @unique @db.VarChar(20)
+  mygate_user_id String   @unique @db.VarChar(100)
+  society_id     String   @db.VarChar(50)
+  linked_at      DateTime @default(now()) @db.Timestamptz()
+  linked_by      Int?
+  is_active      Boolean  @default(true)
+  notes          String?
+
+  // Relations
+  employee       Employee @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+  linked_by_user User?    @relation(fields: [linked_by], references: [id], onDelete: SetNull)
+
+  @@index([employee_id])
+  @@index([mygate_user_id])
+  @@index([society_id])
+  @@map("employee_mygate_mapping")
+}
+
+model Attendance {
+  id          Int              @id @default(autoincrement())
+  employee_id String?          @db.VarChar(20)
+  date        DateTime         @db.Date
+  check_in    String?          @db.VarChar(8)
+  check_out   String?          @db.VarChar(8)
+  status      AttendanceStatus @default(Present)
+  notes       String?
+  created_at  DateTime         @default(now()) @db.Timestamptz()
+  updated_at  DateTime         @default(now()) @updatedAt @db.Timestamptz()
+
+  // Extended columns
+  total_minutes          Int?
+  total_duration_minutes Int?
+  source                 AttendanceSource @default(manual)
+  first_mygate_event_id  String?          @db.VarChar(100)
+  validated_by           Int?
+  validated_at           DateTime?        @db.Timestamptz()
+
+  // Relations
+  employee               Employee?          @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+  first_mygate_event     MygateEvent?       @relation("AttendanceFirstEvent", fields: [first_mygate_event_id], references: [event_id], onDelete: SetNull)
+  validated_by_user      User?              @relation("AttendanceValidator", fields: [validated_by], references: [id], onDelete: SetNull)
+  sessions               AttendanceSession[]
+
+  @@unique([employee_id, date])
+  @@index([source])
+  @@index([date])
+  @@map("attendance")
+}
+
+model AttendanceSession {
+  id            Int      @id @default(autoincrement())
+  attendance_id Int?
+  employee_id   String?  @db.VarChar(20)
+  date          DateTime @db.Date
+  check_in      DateTime? @db.Timestamptz()
+  check_out     DateTime? @db.Timestamptz()
+  created_at    DateTime @default(now()) @db.Timestamptz()
+
+  // Extended columns
+  check_in_lat        Decimal?  @db.Decimal(10, 8)
+  check_in_lng        Decimal?  @db.Decimal(11, 8)
+  check_in_address    String?
+  check_out_lat       Decimal?  @db.Decimal(10, 8)
+  check_out_lng       Decimal?  @db.Decimal(11, 8)
+  check_out_address   String?
+  mygate_event_id     String?   @db.VarChar(100)
+  gate_id             String?   @db.VarChar(100)
+  gate_name           String?   @db.VarChar(200)
+  verification_method VerificationMethod?
+  verified            Boolean   @default(true)
+  source              SessionSource @default(mygate)
+  orphan_checkout     Boolean   @default(false)
+  validated_by        Int?
+  validated_at        DateTime? @db.Timestamptz()
+
+  // Relations
+  attendance        Attendance?   @relation(fields: [attendance_id], references: [id], onDelete: Cascade)
+  employee          Employee?     @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+  mygate_event      MygateEvent?  @relation("SessionMygateEvent", fields: [mygate_event_id], references: [event_id], onDelete: SetNull)
+  validated_by_user User?         @relation("SessionValidator", fields: [validated_by], references: [id], onDelete: SetNull)
+  technician_visits TechnicianSiteVisit[]
+
+  @@index([employee_id, date])
+  @@index([mygate_event_id])
+  @@index([gate_id])
+  @@index([source])
+  @@index([orphan_checkout], name: "idx_att_sess_orphan")
+  @@map("attendance_sessions")
+}
+
+model ManagerClientAssignment {
+  manager_user_id Int
+  client_id       String   @db.VarChar(20)
+  assigned_date   DateTime @default(dbgenerated("CURRENT_DATE")) @db.Date
+  is_primary      Boolean  @default(true)
+
+  manager         User     @relation(fields: [manager_user_id], references: [id], onDelete: Cascade)
+  client          Client   @relation(fields: [client_id], references: [id], onDelete: Cascade)
+
+  @@id([manager_user_id, client_id])
+  @@map("manager_client_assignments")
+}
+
+model ServiceRequest {
+  id             String                 @id @db.VarChar(20)
+  client_id      String?                @db.VarChar(20)
+  service_type   String                 @db.VarChar(100)
+  description    String?
+  priority       ServiceRequestPriority @default(Medium)
+  status         ServiceRequestStatus   @default(Pending)
+  outcome        TaskOutcome?
+  requested_date DateTime               @default(now()) @db.Timestamptz()
+  created_at     DateTime               @default(now()) @db.Timestamptz()
+  updated_at     DateTime               @default(now()) @updatedAt @db.Timestamptz()
+  deleted_at     DateTime?              @db.Timestamptz()
+
+  // Extended columns
+  submitted_by_client  Boolean   @default(false)
+  client_rating        Int?
+  client_feedback      String?
+  estimated_completion DateTime? @db.Date
+  manager_validated_at DateTime? @db.Timestamptz()
+
+  // Relations
+  client         Client?  @relation(fields: [client_id], references: [id], onDelete: SetNull)
+  tasks          Task[]   @relation("TaskServiceRequest")
+  task_request   Task[]   @relation("TaskRequest")
+
+  @@map("service_requests")
+}
+
+model Contract {
+  id            String         @id @db.VarChar(30)
+  client_id     String?        @db.VarChar(20)
+  start_date    DateTime       @db.Date
+  end_date      DateTime       @db.Date
+  service_scope String?
+  sla_terms     String?
+  status        ContractStatus @default(active)
+  created_at    DateTime       @default(now()) @db.Timestamptz()
+  updated_at    DateTime       @default(now()) @updatedAt @db.Timestamptz()
+
+  // Relations
+  client        Client?             @relation(fields: [client_id], references: [id], onDelete: SetNull)
+  technicians   ContractTechnician[]
+  tasks         Task[]
+
+  @@index([client_id])
+  @@index([status])
+  @@map("contracts")
+}
+
+model ContractTechnician {
+  id            Int      @id @default(autoincrement())
+  contract_id   String   @db.VarChar(30)
+  technician_id String   @db.VarChar(20)
+  assigned_at   DateTime @default(now()) @db.Timestamptz()
+
+  contract      Contract @relation(fields: [contract_id], references: [id], onDelete: Cascade)
+  technician    Employee @relation(fields: [technician_id], references: [id], onDelete: Cascade)
+
+  @@unique([contract_id, technician_id])
+  @@index([contract_id])
+  @@index([technician_id])
+  @@map("contract_technicians")
+}
+
+model Task {
+  id                 String      @id @db.VarChar(20)
+  request_id         String?     @db.VarChar(20)
+  technician_id      String?     @db.VarChar(20)
+  client_id          String?     @db.VarChar(20)
+  contract_id        String?     @db.VarChar(30)
+  service_request_id String?     @db.VarChar(20)
+  service_type       String?     @db.VarChar(100)
+  start_date         DateTime?   @db.Date
+  completion_date    DateTime?   @db.Date
+  status             TaskStatus  @default(Pending)
+  outcome            TaskOutcome?
+  progress           Int         @default(0)
+  notes              String?
+  assigned_by        String?     @db.VarChar(50)
+  updated_by         String?     @db.VarChar(50)
+  proof_url          String?
+  proof_notes        String?
+  source             TaskSource  @default(manual)
+  created_at         DateTime    @default(now()) @db.Timestamptz()
+  updated_at         DateTime    @default(now()) @updatedAt @db.Timestamptz()
+  deleted_at         DateTime?   @db.Timestamptz()
+
+  // Relations
+  request            ServiceRequest?     @relation("TaskRequest", fields: [request_id], references: [id], onDelete: SetNull)
+  technician         Employee?           @relation(fields: [technician_id], references: [id], onDelete: SetNull)
+  client             Client?             @relation(fields: [client_id], references: [id], onDelete: SetNull)
+  contract           Contract?           @relation(fields: [contract_id], references: [id], onDelete: SetNull)
+  service_request    ServiceRequest?     @relation("TaskServiceRequest", fields: [service_request_id], references: [id], onDelete: SetNull)
+  visitor_logs       VisitorLog[]
+  technician_visits  TechnicianSiteVisit[]
+
+  @@index([contract_id])
+  @@index([service_request_id])
+  @@index([source])
+  @@index([status])
+  @@index([technician_id])
+  @@index([created_at(sort: Desc)])
+  @@map("tasks")
+}
+
+model Inventory {
+  id           String    @id @db.VarChar(20)
+  name         String    @db.VarChar(200)
+  category     String    @db.VarChar(100)
+  quantity     Int       @default(0)
+  min_quantity Int       @default(0)
+  supplier     String?   @db.VarChar(200)
+  unit         String    @default("pcs") @db.VarChar(50)
+  last_updated DateTime  @default(dbgenerated("CURRENT_DATE")) @db.Date
+  created_at   DateTime  @default(now()) @db.Timestamptz()
+  updated_at   DateTime  @default(now()) @updatedAt @db.Timestamptz()
+  deleted_at   DateTime? @db.Timestamptz()
+
+  @@map("inventory")
+}
+
+model Invoice {
+  id                  String        @id @db.VarChar(20)
+  client_id           String?       @db.VarChar(20)
+  service_description String?
+  amount              Decimal       @db.Decimal(12, 2)
+  status              InvoiceStatus @default(Pending)
+  invoice_date        DateTime      @default(dbgenerated("CURRENT_DATE")) @db.Date
+  due_date            DateTime?     @db.Date
+  paid_date           DateTime?     @db.Date
+  created_at          DateTime      @default(now()) @db.Timestamptz()
+  updated_at          DateTime      @default(now()) @updatedAt @db.Timestamptz()
+  deleted_at          DateTime?     @db.Timestamptz()
+
+  client              Client?       @relation(fields: [client_id], references: [id], onDelete: SetNull)
+
+  @@map("invoices")
+}
+
+model Salary {
+  id          Int          @id @default(autoincrement())
+  employee_id String?      @db.VarChar(20)
+  month       String       @db.VarChar(20)
+  basic       Decimal      @default(0) @db.Decimal(10, 2)
+  allowances  Decimal      @default(0) @db.Decimal(10, 2)
+  overtime    Decimal      @default(0) @db.Decimal(10, 2)
+  deductions  Decimal      @default(0) @db.Decimal(10, 2)
+  pay_date    DateTime?    @db.Date
+  status      SalaryStatus @default(Pending)
+  created_at  DateTime     @default(now()) @db.Timestamptz()
+  updated_at  DateTime     @default(now()) @updatedAt @db.Timestamptz()
+
+  // Extended columns
+  manager_approved    Boolean   @default(false)
+  manager_approved_by Int?
+  manager_approved_at DateTime? @db.Timestamptz()
+  manager_notes       String?
+
+  // Relations
+  employee            Employee? @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+  approved_by_user    User?     @relation(fields: [manager_approved_by], references: [id], onDelete: SetNull)
+
+  @@unique([employee_id, month])
+  @@map("salary")
+}
+
+model OfferLetter {
+  id             String            @id @db.VarChar(20)
+  candidate_name String            @db.VarChar(150)
+  position       String            @db.VarChar(150)
+  department     String?           @db.VarChar(100)
+  salary_offered Decimal?          @db.Decimal(10, 2)
+  joining_date   DateTime?         @db.Date
+  issued_date    DateTime          @default(dbgenerated("CURRENT_DATE")) @db.Date
+  status         OfferLetterStatus @default(Drafted)
+  valid_till     DateTime?         @db.Date
+  notes          String?
+  issued_by      Int?
+  created_at     DateTime          @default(now()) @db.Timestamptz()
+  updated_at     DateTime          @default(now()) @updatedAt @db.Timestamptz()
+
+  issued_by_user User?             @relation(fields: [issued_by], references: [id], onDelete: SetNull)
+
+  @@map("offer_letters")
+}
+
+model SupportContact {
+  id           Int      @id @default(autoincrement())
+  name         String   @db.VarChar(150)
+  role         String?  @db.VarChar(100)
+  department   String?  @db.VarChar(100)
+  phone        String?  @db.VarChar(50)
+  email        String?  @db.VarChar(255)
+  availability String?  @db.VarChar(100)
+  is_active    Boolean  @default(true)
+  created_at   DateTime @default(now()) @db.Timestamptz()
+  updated_at   DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  @@map("support_contacts")
+}
+
+model ContactEnquiry {
+  id         Int                  @id @default(autoincrement())
+  name       String               @db.VarChar(150)
+  phone      String?              @db.VarChar(50)
+  email      String?              @db.VarChar(255)
+  service    String?              @db.VarChar(150)
+  message    String?
+  status     ContactEnquiryStatus @default(New)
+  created_at DateTime             @default(now()) @db.Timestamptz()
+
+  @@map("contact_enquiries")
+}
+
+model ContractRequest {
+  id           Int                   @id @default(autoincrement())
+  client_id    String                @db.VarChar(20)
+  services     String[]
+  message      String?
+  status       ContractRequestStatus @default(Pending)
+  reviewed_by  Int?
+  reviewed_at  DateTime?             @db.Timestamptz()
+  review_notes String?
+  created_at   DateTime              @default(now()) @db.Timestamptz()
+  updated_at   DateTime              @default(now()) @updatedAt @db.Timestamptz()
+
+  client       Client                @relation(fields: [client_id], references: [id], onDelete: Cascade)
+  reviewer     User?                 @relation(fields: [reviewed_by], references: [id], onDelete: SetNull)
+
+  @@index([client_id])
+  @@index([status])
+  @@map("contract_requests")
+}
+
+model VisitorLog {
+  id             Int           @id @default(autoincrement())
+  entry_event_id String?       @db.VarChar(100)
+  exit_event_id  String?       @db.VarChar(100)
+  client_id      String?       @db.VarChar(20)
+  task_id        String?       @db.VarChar(20)
+  visitor_name   String        @db.VarChar(200)
+  visitor_phone  String?       @db.VarChar(50)
+  visitor_type   VisitorType
+  society_id     String        @db.VarChar(50)
+  gate_id        String        @db.VarChar(100)
+  gate_name      String?       @db.VarChar(200)
+  host_flat_id   String?       @db.VarChar(100)
+  host_name      String?       @db.VarChar(200)
+  purpose        String?
+  vehicle_number String?       @db.VarChar(30)
+  photo_url      String?
+  mygate_pass_id String?       @db.VarChar(100)
+  approved_by    String?       @db.VarChar(100)
+  entry_at       DateTime?     @db.Timestamptz()
+  exit_at        DateTime?     @db.Timestamptz()
+  status         VisitorStatus @default(inside)
+  created_at     DateTime      @default(now()) @db.Timestamptz()
+  updated_at     DateTime      @default(now()) @updatedAt @db.Timestamptz()
+
+  // Relations
+  entry_event    MygateEvent?        @relation("VisitorEntryEvent", fields: [entry_event_id], references: [event_id], onDelete: SetNull)
+  exit_event     MygateEvent?        @relation("VisitorExitEvent", fields: [exit_event_id], references: [event_id], onDelete: SetNull)
+  client         Client?             @relation(fields: [client_id], references: [id], onDelete: SetNull)
+  task           Task?               @relation(fields: [task_id], references: [id], onDelete: SetNull)
+  technician_visits TechnicianSiteVisit[]
+
+  @@index([client_id])
+  @@index([entry_at])
+  @@index([visitor_type])
+  @@index([status])
+  @@index([mygate_pass_id])
+  @@index([task_id])
+  @@map("visitor_logs")
+}
+
+model TechnicianSiteVisit {
+  id                    Int         @id @default(autoincrement())
+  employee_id           String?     @db.VarChar(20)
+  visitor_log_id        Int?
+  attendance_session_id Int?
+  task_id               String?     @db.VarChar(20)
+  client_id             String?     @db.VarChar(20)
+  society_id            String      @db.VarChar(50)
+  gate_id               String      @db.VarChar(100)
+  gate_name             String?     @db.VarChar(200)
+  arrived_at            DateTime    @db.Timestamptz()
+  departed_at           DateTime?   @db.Timestamptz()
+  visit_source          VisitSource
+  created_at            DateTime    @default(now()) @db.Timestamptz()
+  updated_at            DateTime    @default(now()) @updatedAt @db.Timestamptz()
+
+  // Relations
+  employee              Employee?         @relation(fields: [employee_id], references: [id], onDelete: Cascade)
+  visitor_log           VisitorLog?       @relation(fields: [visitor_log_id], references: [id], onDelete: SetNull)
+  attendance_session    AttendanceSession? @relation(fields: [attendance_session_id], references: [id], onDelete: SetNull)
+  task                  Task?             @relation(fields: [task_id], references: [id], onDelete: SetNull)
+  client                Client?           @relation(fields: [client_id], references: [id], onDelete: SetNull)
+
+  @@index([employee_id])
+  @@index([task_id])
+  @@index([client_id])
+  @@index([arrived_at])
+  @@map("technician_site_visits")
+}
+
+model AppSetting {
+  key        String   @id @db.VarChar(100)
+  value      Json
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  @@map("app_settings")
+}
+
+model RevokedToken {
+  jti        String   @id @db.VarChar(36)
+  user_id    Int
+  revoked_at DateTime @default(now()) @db.Timestamptz()
+  expires_at DateTime @db.Timestamptz()
+
+  user       User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([expires_at])
+  @@map("revoked_tokens")
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  action      String   @db.VarChar(50)
+  entity_type String   @db.VarChar(50)
+  entity_id   Int?
+  user_id     Int?
+  changes     Json?
+  ip_address  String?  @db.VarChar(45)
+  created_at  DateTime @default(now()) @db.Timestamptz()
+
+  user        User?    @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([entity_type, entity_id])
+  @@index([user_id])
+  @@index([created_at])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id          Int      @id @default(autoincrement())
+  user_id     Int
+  type        String   @db.VarChar(50)
+  title       String   @db.VarChar(255)
+  message     String
+  entity_type String?  @db.VarChar(50)
+  entity_id   Int?
+  is_read     Boolean  @default(false)
+  created_at  DateTime @default(now()) @db.Timestamptz()
+
+  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, is_read])
+  @@index([created_at])
+  @@map("notifications")
+}
